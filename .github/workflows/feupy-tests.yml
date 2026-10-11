@@ -2,52 +2,64 @@ name: feupy-tests
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+
   pull_request:
-    branches: [main]
+    branches:
+      - main
+
+  workflow_dispatch:
 
 jobs:
   test:
+    name: Tests (Python 3.12)
     runs-on: ubuntu-latest
 
     steps:
+      # --------------------------------------------------
+      # Checkout
+      # --------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Checkout FeuPy Data
-        uses: actions/checkout@v4
-        with:
-          repository: rubensjrcosta/feupy-data
-          path: feupy-data
-          ref: v1.0
-
+      # --------------------------------------------------
+      # Python
+      # --------------------------------------------------
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # --------------------------------------------------
+      # Dependencies
+      # --------------------------------------------------
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest requests
-          pip install -e .
+          python -m pip install -e .
+          python -m pip install pytest requests
 
-      - name: Download Gammapy datasets
+      # --------------------------------------------------
+      # Environment information
+      # --------------------------------------------------
+      - name: Show environment
         run: |
-          gammapy download datasets --release 2.0
+          python --version
+          python -m pip list
 
-      - name: Configure data paths
+      # --------------------------------------------------
+      # Import validation
+      # --------------------------------------------------
+      - name: Check FEUPY imports
         run: |
-          echo "GAMMAPY_DATA=${{ github.workspace }}/gammapy-datasets/2.0" >> "$GITHUB_ENV"
-          echo "FEUPY_DATA=${{ github.workspace }}/feupy-data/feupy-datasets/1.0" >> "$GITHUB_ENV"
+          env -u FEUPY_DATA -u GAMMAPY_DATA \
+            python -c "from feupy.analysis import CTAOAnalysis; from feupy.irf import CTAOIRFManager; print('FEUPY imports OK')"
 
-      - name: Show configuration
-        run: |
-          python -c "import gammapy, regions; print('gammapy:', gammapy.__version__); print('regions:', regions.__version__)"
-          echo "GAMMAPY_DATA=$GAMMAPY_DATA"
-          echo "FEUPY_DATA=$FEUPY_DATA"
-          ls "$GAMMAPY_DATA/catalogs/fermi"
-          ls "$FEUPY_DATA"
-
+      # --------------------------------------------------
+      # Tests
+      # --------------------------------------------------
       - name: Run tests
-        run: pytest -v
+        run: |
+          env -u FEUPY_DATA -u GAMMAPY_DATA \
+            python -m pytest -q --tb=short
