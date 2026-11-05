@@ -454,28 +454,44 @@ class ROIAnalysis:
 
 
 class CTAOAnalysis:
-    """Config-driven high level analysis interface (ON/OFF 1D only)."""
+    """Config-driven high-level CTAO analysis interface (ON/OFF 1D only)."""
 
     def __init__(self, config):
         self.config = config
         self.config.set_logging()
 
         self.observations = Observations()
+
+        # Instrumental metadata associated with each observation.
+        self.observation_irf_metadata = {}
+
+        # Observation parameters used when creating each observation.
+        self.observation_metadata = {}
+
+        # Dataset state and provenance.
         self.datasets = None
         self.spectrum_dataset = None
+        self.spectrum_dataset_obs_id = None
+        self.spectrum_dataset_metadata = None
 
         self.fit = Fit()
         self.fit_result = None
+
         self.flux_points = None
+
+        # Sensitivity results and their original filename.
         self.table_sens = None
+        self.table_sens_file_name = None
 
         self.irf_manager = CTAOIRFManager(
             production=self.config.observation.irf_production,
             condition=self.config.observation.irf_condition,
         )
-    # =====================
-    # Config
-    # =====================
+
+    # ============================================================
+    # Configuration
+    # ============================================================
+
     @property
     def config(self):
         return self._config
@@ -484,23 +500,36 @@ class CTAOAnalysis:
     def config(self, value):
         if isinstance(value, dict):
             self._config = CTAOAnalysisConfig(**value)
+
         elif isinstance(value, CTAOAnalysisConfig):
             self._config = value
+
         else:
-            raise TypeError("config must be dict or CTAOAnalysisConfig.")
+            raise TypeError(
+                "config must be dict or CTAOAnalysisConfig."
+            )
 
     def update_config(self, config):
+        """Update the configuration and IRF manager."""
+
         self.config = self.config.update(config=config)
-    
+
         self.irf_manager = CTAOIRFManager(
             production=self.config.observation.irf_production,
             condition=self.config.observation.irf_condition,
         )
 
+    # ============================================================
+    # Models
+    # ============================================================
+
     @property
     def models(self):
         if not self.datasets:
-            raise RuntimeError("No datasets defined. Impossible to set models.")
+            raise RuntimeError(
+                "No datasets defined. Impossible to set models."
+            )
+
         return self.datasets.models
 
     @models.setter
@@ -510,26 +539,30 @@ class CTAOAnalysis:
     def set_models(self, models, extend=True):
         """Set models on datasets.
 
-        Adds `FoVBackgroundModel` if not present already
+        Adds `FoVBackgroundModel` if not present already.
 
         Parameters
         ----------
         models : `~gammapy.modeling.models.Models` or str
             Models object or YAML models string.
         extend : bool, optional
-            Extend the exiting models on the datasets or replace them.
+            Extend the existing models on the datasets or replace them.
             Default is True.
         """
         if not self.datasets or len(self.datasets) == 0:
             raise RuntimeError("Missing datasets")
 
         log.info("Reading model.")
+
         if isinstance(models, str):
             models = Models.from_yaml(models)
+
         elif isinstance(models, Models):
             pass
+
         elif isinstance(models, (DatasetModels, list)):
             models = Models(models)
+
         else:
             raise TypeError(f"Invalid type: {models!r}")
 
@@ -539,9 +572,18 @@ class CTAOAnalysis:
         self.datasets.models = models
 
         bkg_models = []
+
         for dataset in self.datasets:
-            if dataset.tag == "MapDataset" and dataset.background_model is None:
-                bkg_models.append(FoVBackgroundModel(dataset_name=dataset.name))
+            if (
+                dataset.tag == "MapDataset"
+                and dataset.background_model is None
+            ):
+                bkg_models.append(
+                    FoVBackgroundModel(
+                        dataset_name=dataset.name
+                    )
+                )
+
         if bkg_models:
             models.extend(bkg_models)
             self.datasets.models = models
@@ -556,40 +598,80 @@ class CTAOAnalysis:
         path : str
             Path to the model file.
         extend : bool, optional
-            Extend the exiting models on the datasets or replace them.
+            Extend the existing models on the datasets or replace them.
             Default is True.
         """
         path = make_path(path)
+
         models = Models.read(path)
-        self.set_models(models, extend=extend)
+
+        self.set_models(
+            models,
+            extend=extend,
+        )
+
         log.info(f"Models loaded from {path}.")
 
-    def write_models(self, overwrite=True, write_covariance=True):
+    def write_models(
+        self,
+        overwrite=True,
+        write_covariance=True,
+    ):
         """Write models to YAML file.
 
         File name is taken from the configuration file.
         """
         filename_models = self.config.general.models_file
+
         if filename_models is not None:
             self.models.write(
-                filename_models, overwrite=overwrite, write_covariance=write_covariance
+                filename_models,
+                overwrite=overwrite,
+                write_covariance=write_covariance,
             )
-            log.info(f"Models loaded from {filename_models}.")
+
+            log.info(
+                f"Models written to {filename_models}."
+            )
+
         else:
-            raise RuntimeError("Missing models_file in config.general")
+            raise RuntimeError(
+                "Missing models_file in config.general"
+            )
 
-    # =====================
+    # ============================================================
     # Observation
-    # =====================
-    def simulate_observation(self, obs_id=0):
+    # ============================================================
 
-        if obs_id in self.observations.ids:
-            raise ValueError("Observation ids must be unique")
+    def simulate_observation(self, obs_id=0):
+        """Create a simulated CTAO observation using configured IRFs.
+
+        Parameters
+        ----------
+        obs_id : int, optional
+            Unique observation identifier.
+        """
+        if str(obs_id) in self.observations.ids:
+            raise ValueError(
+                "Observation ids must be unique."
+            )
 
         obs_cfg = self.config.observation
         on_region = self.config.datasets.on_region
 
-        on_center = SkyCoord(on_region.lon, on_region.lat, frame=on_region.frame)
+        # --------------------------------------------------------
+        # ON-region center
+        # --------------------------------------------------------
+
+        on_center = SkyCoord(
+            on_region.lon,
+            on_region.lat,
+            frame=on_region.frame,
+        )
+
+        # --------------------------------------------------------
+        # Pointing position
+        # --------------------------------------------------------
 
         pointing_pos = self._create_pointing_position(
             on_center,
@@ -597,9 +679,21 @@ class CTAOAnalysis:
             obs_cfg.offset,
         )
 
-        pointing = self._create_pointing(pointing_pos)
+        pointing = self._create_pointing(
+            pointing_pos
+        )
 
-        irf_data = self.irf_manager.get_irf(obs_cfg.required_irfs)
+        # --------------------------------------------------------
+        # Instrument response functions
+        # --------------------------------------------------------
+
+        irf_data = self.irf_manager.get_irf(
+            obs_cfg.required_irfs
+        )
+
+        # --------------------------------------------------------
+        # Observation
+        # --------------------------------------------------------
 
         observation = Observation.create(
             pointing=pointing,
@@ -610,84 +704,237 @@ class CTAOAnalysis:
         )
 
         self.observations.append(observation)
-        log.info(f"Observation {obs_id} created")
+
+        # --------------------------------------------------------
+        # Preserve original instrumental metadata
+        # --------------------------------------------------------
+
+        self.observation_irf_metadata[obs_id] = {
+            key: value
+            for key, value in irf_data.items()
+            if key != "irf"
+        }
+
+        # --------------------------------------------------------
+        # Preserve original observation parameters
+        # --------------------------------------------------------
+
+        self.observation_metadata[obs_id] = {
+            "offset": obs_cfg.offset,
+            "livetime": obs_cfg.livetime,
+            "position_angle": obs_cfg.position_angle,
+            "on_radius": on_region.radius,
+        }
+
+        log.info(
+            "Observation %s created using %s IRFs.",
+            obs_id,
+            irf_data["production"],
+        )
 
     @staticmethod
-    def _create_pointing_position(position, position_angle, separation):
-        return position.directional_offset_by(position_angle, separation)
+    def _create_pointing_position(
+        position,
+        position_angle,
+        separation,
+    ):
+        return position.directional_offset_by(
+            position_angle,
+            separation,
+        )
 
     @staticmethod
     def _create_pointing(pointing_position):
-        return FixedPointingInfo(fixed_icrs=pointing_position.icrs)
+        return FixedPointingInfo(
+            fixed_icrs=pointing_position.icrs
+        )
 
-    # =====================
+    def _get_observation(self, obs_id):
+        """Return an observation by its observation identifier."""
+
+        for observation in self.observations:
+            if observation.obs_id == obs_id:
+                return observation
+
+        raise ValueError(
+            f"Observation {obs_id} not found."
+        )
+
+    # ============================================================
     # Dataset
-    # =====================
-    def get_spectrum_dataset(self, model=None, obs_id=0, random_state=42):
+    # ============================================================
+
+    def get_spectrum_dataset(
+        self,
+        model=None,
+        obs_id=0,
+        random_state=42,
+    ):
+        """Create a spectrum dataset from a simulated observation."""
 
         if not self.observations:
-            raise RuntimeError("No observations defined")
+            raise RuntimeError(
+                "No observations defined."
+            )
 
         if self.config.datasets.type != "1d":
-            raise ValueError("Only 1D ON/OFF supported")
+            raise ValueError(
+                "Only 1D ON/OFF supported."
+            )
 
-        self._spectrum_extraction(model, obs_id, random_state)
+        self._spectrum_extraction(
+            model=model,
+            obs_id=obs_id,
+            random_state=random_state,
+        )
 
-    def _spectrum_extraction(self, model=None, obs_id=0, random_state=42):
+    def _spectrum_extraction(
+        self,
+        model=None,
+        obs_id=0,
+        random_state=42,
+    ):
+        """Extract a spectrum dataset from an observation."""
 
-        obs = self.observations[obs_id]
+        obs = self._get_observation(obs_id)
 
-        obs_cfg = self.config.observation
         ds_cfg = self.config.datasets
 
+        obs_metadata = self.observation_metadata[obs_id]
+
+        # --------------------------------------------------------
+        # Dataset reduction
+        # --------------------------------------------------------
+
         dataset = self._create_dataset_maker().run(
-            self._create_reference_dataset(str(obs.obs_id)), obs
+            self._create_reference_dataset(
+                str(obs.obs_id)
+            ),
+            obs,
         )
+
+        # --------------------------------------------------------
+        # Optional containment correction
+        # --------------------------------------------------------
 
         if not ds_cfg.containment_correction:
             containment = ds_cfg.containment
-            offset = obs_cfg.offset
-            energy_axis = self._make_energy_axis(ds_cfg.geom.axes.energy)
+
+            offset = obs_metadata["offset"]
+
+            energy_axis = self._make_energy_axis(
+                ds_cfg.geom.axes.energy
+            )
+
             on_region_radius = ds_cfg.on_region.radius
 
             dataset.exposure *= containment
+
             log.info(
-                f"\nCorrected exposure (containment: {containment}%):\n{dataset}\n"
+                "\nCorrected exposure "
+                "(containment: %s):\n%s\n",
+                containment,
+                dataset,
             )
 
             on_radii = obs.psf.containment_radius(
-                energy_true=energy_axis.center, offset=offset, fraction=containment
+                energy_true=energy_axis.center,
+                offset=offset,
+                fraction=containment,
             )
 
-            factor = (1 - np.cos(on_radii)) / (1 - np.cos(on_region_radius))
-            dataset.background *= factor.value.reshape((-1, 1, 1))
-            log.info(
-                f"\nCorrected background (containment: {containment}%):\n{dataset}\n"
+            factor = (
+                (1 - np.cos(on_radii))
+                / (1 - np.cos(on_region_radius))
             )
+
+            dataset.background *= factor.value.reshape(
+                (-1, 1, 1)
+            )
+
+            log.info(
+                "\nCorrected background "
+                "(containment: %s):\n%s\n",
+                containment,
+                dataset,
+            )
+
+        # --------------------------------------------------------
+        # Background estimation
+        # --------------------------------------------------------
 
         bkg_maker = self._create_background_maker()
+
         if bkg_maker:
-            dataset = bkg_maker.run(dataset, obs)
+            dataset = bkg_maker.run(
+                dataset,
+                obs,
+            )
 
-        dataset = self._create_safe_mask_maker().run(dataset, obs)
+        # --------------------------------------------------------
+        # Safe mask
+        # --------------------------------------------------------
 
-        if model:
+        dataset = self._create_safe_mask_maker().run(
+            dataset,
+            obs,
+        )
+
+        # --------------------------------------------------------
+        # Simulated counts
+        # --------------------------------------------------------
+
+        if model is not None:
             dataset.models = model
-            dataset.fake(random_state=random_state)
+
+            dataset.fake(
+                random_state=random_state
+            )
+
+        # --------------------------------------------------------
+        # Store dataset and provenance
+        # --------------------------------------------------------
 
         self.spectrum_dataset = dataset
 
-    # =====================
+        self.spectrum_dataset_obs_id = obs_id
+
+        self.spectrum_dataset_metadata = {
+            "irf": self.observation_irf_metadata[obs_id].copy(),
+            "observation": {
+                **obs_metadata,
+                "on_radius": ds_cfg.on_region.radius,
+            },
+        }
+
+        # A new spectrum dataset invalidates derived results.
+        self.datasets = None
+        self.fit_result = None
+        self.flux_points = None
+        self.table_sens = None
+        self.table_sens_file_name = None
+
+        log.info(
+            "Spectrum dataset created from observation %s.",
+            obs_id,
+        )
+
+    # ============================================================
     # ON/OFF
-    # =====================
+    # ============================================================
+
     def get_datasets(self):
+        """Create ON/OFF datasets from the spectrum dataset."""
 
         if self.spectrum_dataset is None:
-            raise RuntimeError("No spectrum dataset")
+            raise RuntimeError(
+                "No spectrum dataset."
+            )
 
         self._run_on_off()
 
     def _run_on_off(self):
+        """Generate ON/OFF realizations."""
 
         cfg = self.config
 
@@ -702,20 +949,40 @@ class CTAOAnalysis:
         for i in range(cfg.statistics.n_obs):
             dataset_on_off.fake(
                 random_state=i,
-                npred_background=self.spectrum_dataset.npred_background(),
+                npred_background=(
+                    self.spectrum_dataset.npred_background()
+                ),
             )
 
-            ds = dataset_on_off.copy(name=f"obs-{i}")
+            ds = dataset_on_off.copy(
+                name=f"obs-{i}"
+            )
+
             ds.meta_table["OBS_ID"] = [i]
+
             datasets.append(ds)
 
         self.datasets = datasets
 
         if cfg.datasets.stack:
-            self.datasets = Datasets([self.datasets.stack_reduce(name="stacked")])
+            self.datasets = Datasets(
+                [
+                    self.datasets.stack_reduce(
+                        name="stacked"
+                    )
+                ]
+            )
+
+        self.fit_result = None
+        self.flux_points = None
 
     @staticmethod
-    def _create_dataset_on_off(dataset, acceptance, acceptance_off):
+    def _create_dataset_on_off(
+        dataset,
+        acceptance,
+        acceptance_off,
+    ):
+        """Create an ON/OFF spectrum dataset."""
 
         ds = SpectrumDatasetOnOff.from_spectrum_dataset(
             dataset=dataset,
@@ -730,11 +997,15 @@ class CTAOAnalysis:
 
         return ds
 
-    # =====================
+    # ============================================================
     # Makers
-    # =====================
+    # ============================================================
+
     def _create_dataset_maker(self):
+        """Create the spectrum dataset maker."""
+
         cfg = self.config.datasets
+
         return SpectrumDatasetMaker(
             selection=cfg.map_selection,
             use_region_center=cfg.use_region_center,
@@ -742,75 +1013,123 @@ class CTAOAnalysis:
         )
 
     def _create_safe_mask_maker(self):
+        """Create the safe-mask maker."""
+
         return SafeMaskMaker(
             methods=self.config.datasets.safe_mask.methods,
             **self.config.datasets.safe_mask.parameters,
         )
 
     def _create_background_maker(self):
+        """Create the configured background maker."""
 
         cfg = self.config.datasets.background
 
         if cfg.method == "reflected":
-            return ReflectedRegionsBackgroundMaker(**cfg.parameters)
+            return ReflectedRegionsBackgroundMaker(
+                **cfg.parameters
+            )
+
         if cfg.method == "ring":
-            return RingBackgroundMaker(**cfg.parameters)
+            return RingBackgroundMaker(
+                **cfg.parameters
+            )
+
         if cfg.method == "fov_background":
-            return FoVBackgroundMaker(**cfg.parameters)
+            return FoVBackgroundMaker(
+                **cfg.parameters
+            )
 
         return None
 
-    # =====================
+    # ============================================================
     # Geometry
-    # =====================
+    # ============================================================
+
     def _create_reference_dataset(self, name=None):
-        return SpectrumDataset.create(self._create_geometry(), name=name)
-
-    def _create_geometry(self):
-
-        axis = self._make_energy_axis(self.config.datasets.geom.axes.energy)
-
-        center = SkyCoord(
-            self.config.datasets.on_region.lon,
-            self.config.datasets.on_region.lat,
-            frame=self.config.datasets.on_region.frame,
+        """Create the reference spectrum dataset."""
+        
+        energy_axis_true = self._make_energy_axis(
+            self.config.datasets.geom.axes.energy_true,
+            name="energy_true",
+        )
+    
+        return SpectrumDataset.create(
+            geom=self._create_geometry(),
+            energy_axis_true=energy_axis_true,
+            name=name,
         )
 
-        region = CircleSkyRegion(center, self.config.datasets.on_region.radius)
+    @staticmethod
+    def _create_region_geometry(on_region_settings, axes):
+        """Create the region geometry."""
+        on_lon = on_region_settings.lon
+        on_lat = on_region_settings.lat
+        on_center = SkyCoord(on_lon, on_lat, frame=on_region_settings.frame)
+        on_region = CircleSkyRegion(on_center, on_region_settings.radius)
 
-        return RegionGeom.create(region=region, axes=[axis])
+        return RegionGeom.create(region=on_region, axes=axes)
+        
+    def _create_geometry(self):
+        """Create the ON-region geometry."""
+        datasets_settings = self.config.datasets
+        geom_settings = datasets_settings.geom
+        
+        axes = [self._make_energy_axis(
+            geom_settings.axes.energy
+        )]
 
-    # =====================
-    # Fit & Estimators
-    # =====================
+        return self._create_region_geometry(datasets_settings.on_region, axes)
+
+    # ============================================================
+    # Fit and estimators
+    # ============================================================
+
     def run_fit(self):
+        """Fit the models to the datasets."""
 
         if not self.datasets:
-            raise RuntimeError("No datasets")
+            raise RuntimeError(
+                "No datasets."
+            )
 
-        self.fit_result = self.fit.run(datasets=self.datasets)
+        self.fit_result = self.fit.run(
+            datasets=self.datasets
+        )
 
     def get_flux_points(self):
+        """Compute flux points."""
 
         cfg = self.config.flux_points
 
         estimator = FluxPointsEstimator(
-            energy_edges=self._make_energy_axis(cfg.energy).edges,
+            energy_edges=self._make_energy_axis(
+                cfg.energy
+            ).edges,
             source=cfg.source,
             fit=self.fit,
         )
 
-        fp = estimator.run(self.datasets)
+        fp = estimator.run(
+            self.datasets
+        )
 
         self.flux_points = FluxPointsDataset(
             data=fp,
             models=self.models[cfg.source],
         )
 
-    # =====================
+    # ============================================================
     # Sensitivity
-    # =====================
+    # ============================================================
+
     def compute_sensitivity(self):
+        """Compute differential and integral sensitivity."""
+
+        if self.spectrum_dataset is None:
+            raise RuntimeError(
+                "No spectrum dataset."
+            )
 
         cfg = self.config
 
@@ -826,10 +1145,21 @@ class CTAOAnalysis:
             bkg_syst_fraction=cfg.sensitivity.bkg_syst_fraction,
         )
 
-        table = estimator.run(dataset_on_off)
+        # --------------------------------------------------------
+        # Differential sensitivity
+        # --------------------------------------------------------
 
+        table = estimator.run(
+            dataset_on_off
+        )
+
+        # --------------------------------------------------------
         # Integral sensitivity
-        table_img = estimator.run(dataset_on_off.to_image())
+        # --------------------------------------------------------
+
+        table_img = estimator.run(
+            dataset_on_off.to_image()
+        )
 
         flux_points = FluxPoints.from_table(
             table_img,
@@ -837,27 +1167,42 @@ class CTAOAnalysis:
             reference_model=estimator.spectral_model,
         )
 
-        int_sens = np.squeeze(flux_points.flux.quantity)
+        int_sens = np.squeeze(
+            flux_points.flux.quantity
+        )
+
+        # --------------------------------------------------------
+        # Metadata
+        # --------------------------------------------------------
 
         table.meta = self._get_table_meta()
+
         table.meta["INT_SENS"] = f"{int_sens:.2e}"
 
         self.table_sens = table
 
-    # =====================
-    # Utils
-    # =====================
+        # Preserve the filename associated with this result.
+        self.table_sens_file_name = self.get_file_name()
 
-    # File Handling Methods
+    # ============================================================
+    # File handling
+    # ============================================================
+
     def write_table_sensitivity(self, overwrite=True):
-        """Write sensitivity table to file in configured format."""
+        """Write the sensitivity table to file."""
 
         if self.table_sens is None:
-            raise RuntimeError("Missing table_sens")
+            raise RuntimeError(
+                "Missing table_sens."
+            )
 
         path_file = self.config.sensitivity.data_path
-        file_name = self.get_file_name()
         file_format = self.config.sensitivity.table_format
+
+        file_name = (
+            self.table_sens_file_name
+            or self.get_file_name()
+        )
 
         full_name = f"{file_name}.{file_format}"
 
@@ -868,26 +1213,45 @@ class CTAOAnalysis:
             overwrite=overwrite,
         )
 
-        log.info(f"Table ({full_name}) stored to {path_file}.")
+        log.info(
+            "Table (%s) stored to %s.",
+            full_name,
+            path_file,
+        )
 
     def read_table_sensitivity(self):
-        """Read sensitivity table from file based on configuration."""
+        """Read a sensitivity table from file."""
 
         path_file = self.config.sensitivity.data_path
-        file_name = self.get_file_name()
         file_format = self.config.sensitivity.table_format
+
+        file_name = (
+            self.table_sens_file_name
+            or self.get_file_name()
+        )
 
         full_name = f"{file_name}.{file_format}"
 
         try:
-            return read_table(path_file, full_name)
+            return read_table(
+                path_file,
+                full_name,
+            )
 
         except Exception as error:
-            log.error(f"Error reading sensitivity table: {error}")
+            log.error(
+                "Error reading sensitivity table: %s",
+                error,
+            )
             raise
+
+    # ============================================================
+    # Utilities
+    # ============================================================
 
     @staticmethod
     def _make_energy_axis(axis, name="energy"):
+        """Create a logarithmic energy axis."""
 
         if axis.min is None or axis.max is None:
             return None
@@ -895,40 +1259,95 @@ class CTAOAnalysis:
         return MapAxis.from_bounds(
             name=name,
             lo_bnd=axis.min.value,
-            hi_bnd=axis.max.to_value(axis.min.unit),
+            hi_bnd=axis.max.to_value(
+                axis.min.unit
+            ),
             nbin=axis.nbins,
             unit=axis.min.unit,
             interp="log",
         )
 
     def _get_table_meta(self):
+        """Return metadata for the current spectrum dataset.
 
-        obs = self.config.observation
-        irfs = obs.required_irfs
+        Metadata are obtained from the observation and IRFs
+        used to create the dataset, rather than from the
+        current analysis configuration.
+        """
+        if self.spectrum_dataset_metadata is None:
+            raise RuntimeError(
+                "No spectrum dataset metadata available."
+            )
 
-        irf_data = self.irf_manager.get_irf(irfs)
+        metadata = self.spectrum_dataset_metadata
+
+        irf_data = metadata["irf"]
+        obs_data = metadata["observation"]
+
+        irfs = irf_data["option"]
 
         return {
             "ONRADIUS": (
-                f"{self.config.datasets.on_region.radius.to('deg').value} deg"
+                f"{obs_data['on_radius'].to('deg').value} deg"
             ),
-            "OFFSET": obs.offset.to_string(),
-            "LIVETIME": obs.livetime.to_string(),
+            "OFFSET": obs_data["offset"].to_string(),
+            "LIVETIME": obs_data["livetime"].to_string(),
             "IRF_NAME": irf_data["name"],
             "IRF_LABEL": irf_data["label"],
             "IRF_PROD": irf_data["production"],
             "IRF_VER": irf_data["version"],
-            "IRF_COND": irf_data.get("condition", ""),
-            "IRF_ARR": irfs[0] if len(irfs) > 0 else "",
-            "IRF_AZ": irfs[1] if len(irfs) > 1 else "",
-            "IRF_ZEN": irfs[2] if len(irfs) > 2 else "",
-            "IRF_LT": irfs[3] if len(irfs) > 3 else "",
+            "IRF_COND": irf_data.get("condition") or "",
+            "IRF_ARR": irfs[0],
+            "IRF_AZ": irfs[1],
+            "IRF_ZEN": irfs[2],
+            "IRF_LT": irfs[3],
         }
+
     def get_file_name(self):
+        """Return the sensitivity filename for the current dataset.
 
-        obs = self.config.observation
-        irf_name = self.irf_manager.get_irf(obs.required_irfs)["name"]
+        Uses the original IRF metadata when a spectrum dataset
+        exists. Otherwise, uses the current configuration.
+        """
+        if self.spectrum_dataset_metadata is not None:
+            metadata = self.spectrum_dataset_metadata
 
-        livetime = obs.livetime.to_string().replace(" ", "")
+            irf_data = metadata["irf"]
+            obs_data = metadata["observation"]
 
-        return f"sens_{irf_name}_livetime{livetime}"
+            irf_name = irf_data["name"]
+            production = irf_data["production"]
+            condition = irf_data.get("condition")
+
+            livetime = obs_data["livetime"]
+
+        else:
+            obs_cfg = self.config.observation
+
+            irf_data = self.irf_manager.get_irf(
+                obs_cfg.required_irfs
+            )
+
+            irf_name = irf_data["name"]
+            production = irf_data["production"]
+            condition = irf_data.get("condition")
+
+            livetime = obs_cfg.livetime
+
+        livetime_str = (
+            livetime.to_string().replace(" ", "")
+        )
+
+        # Avoid duplicating the production or condition if
+        # CTAOIRFManager already includes them in its IRF name.
+        parts = [f"sens_{irf_name}"]
+
+        if production not in irf_name:
+            parts.append(production)
+
+        if condition and condition not in irf_name:
+            parts.append(condition)
+
+        parts.append(f"livetime{livetime_str}")
+
+        return "_".join(parts)
