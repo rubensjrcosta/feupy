@@ -14,7 +14,9 @@ __all__ = ["get_irf_groups"]
 def get_irf_groups(
     groups,
     production="prod5",
-    condition="dark",
+    condition=None,
+    *,
+    version=None,
 ):
     """Generate all combinations of CTAO IRF options.
 
@@ -27,9 +29,10 @@ def get_irf_groups(
         of values.
     production : {"prod5", "prod6"}, optional
         CTAO IRF production. Default is ``"prod5"``.
-    condition : {"dark", "halfmoon"}, optional
-        Observing condition. This option is used by Prod6.
-        Default is ``"dark"``.
+    condition : {"dark", "halfmoon"} or None, optional
+        Observing condition. Prod6 defaults to ``"dark"``.
+    version : {"v0.1", "v1.0", "v1.1"}, optional
+        IRF release. Defaults to v0.1 for Prod5 and v1.0 for Prod6.
 
     Returns
     -------
@@ -41,6 +44,7 @@ def get_irf_groups(
     manager = CTAOIRFManager(
         production=production,
         condition=condition,
+        version=version,
     )
 
     normalized = [

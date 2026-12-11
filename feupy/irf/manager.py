@@ -32,6 +32,8 @@ class CTAOIRFManager:
     condition : {"dark", "halfmoon"}
         Observing condition. This option is used by Prod6.
         Default is ``"dark"``.
+    version : {"v0.1", "v1.0", "v1.1"}, optional
+        IRF release. Defaults to v0.1 for Prod5 and v1.0 for Prod6.
     """
 
     _PROD5_VERSION = "v0.1"
@@ -97,20 +99,17 @@ class CTAOIRFManager:
         / "fits"
     )
 
-    _PROD6_BASE_PATH = (
-        _DATA_PATH
-        / "irfs"
-        / "ctao-prod6-zenodo-v1.0"
-        / "fits"
-    )
-
     def __init__(
         self,
         production: str = "prod5",
-        condition: str = "dark",
+        condition: str | None = None,
+        *,
+        version: str | None = None,
     ):
         production = production.lower()
-        condition = condition.lower()
+
+        if condition is not None:
+            condition = condition.lower()
 
         if production not in {
             "prod5",
@@ -123,20 +122,42 @@ class CTAOIRFManager:
                 "'prod5', 'prod6'."
             )
 
-        if (
-            production == "prod6"
-            and condition not in {
+        if production == "prod5":
+            if condition is not None:
+                raise ValueError(
+                    "Prod5 does not support observing conditions. "
+                    "Use condition=None."
+                )
+
+        elif production == "prod6":
+            if condition is None:
+                condition = "dark"
+
+            if condition not in {
                 "dark",
                 "halfmoon",
-            }
-        ):
+            }:
+                raise ValueError(
+                    "Invalid Prod6 observing condition "
+                    f"{condition!r}. "
+                    "Available conditions are: "
+                    "'dark', 'halfmoon'."
+                )
+
+        supported_versions = (
+            (self._PROD5_VERSION,)
+            if production == "prod5"
+            else (self._PROD6_VERSION, "v1.1")
+        )
+        if version is None:
+            version = supported_versions[0]
+        if version not in supported_versions:
             raise ValueError(
-                "Invalid Prod6 observing condition "
-                f"{condition!r}. "
-                "Available conditions are: "
-                "'dark', 'halfmoon'."
+                f"Invalid IRF version {version!r} for {production}. "
+                f"Available versions: {', '.join(supported_versions)}."
             )
 
+        self._version = version
         self.production = production
         self.condition = condition
 
@@ -152,10 +173,7 @@ class CTAOIRFManager:
     @property
     def version(self) -> str:
         """Return version of the selected IRF production."""
-        if self.production == "prod5":
-            return self._PROD5_VERSION
-
-        return self._PROD6_VERSION
+        return self._version
 
     @property
     def site_arrays(self) -> dict[str, str]:
@@ -187,7 +205,12 @@ class CTAOIRFManager:
         if self.production == "prod5":
             return self._PROD5_BASE_PATH
 
-        return self._PROD6_BASE_PATH
+        return (
+            self._DATA_PATH
+            / "irfs"
+            / f"ctao-prod6-zenodo-{self.version}"
+            / "fits"
+        )
 
     # ------------------------------------------------------------------
     # Helpers
@@ -292,7 +315,7 @@ class CTAOIRFManager:
         subdir = (
             f"CTAO-Performance-Prod6-CTAO-"
             f"{array}-{zenith}-"
-            f"{self.condition}-v1.0.FITS"
+            f"{self.condition}-{self.version}.FITS"
         )
 
         filename = (
@@ -300,14 +323,10 @@ class CTAOIRFManager:
             f"{self._PROD6_SITE_ARRAY[array]}-"
             f"{self.condition}-"
             f"{self._PROD6_OBS_TIME[livetime]}-"
-            f"v1.0.fits.gz"
+            f"{self.version}.fits.gz"
         )
 
-        return (
-            self._PROD6_BASE_PATH
-            / subdir
-            / filename
-        )
+        return self.base_path / subdir / filename
 
     def _build_path(
         self,
@@ -435,7 +454,7 @@ class CTAOIRFManager:
     ) -> str:
         """Create a unique IRF name."""
         array, azimuth, zenith, livetime = opt
-    
+
         parts = [
             "CTAO",
             self.production,
@@ -444,10 +463,12 @@ class CTAOIRFManager:
             zenith,
             livetime,
         ]
-    
+
         if self.production == "prod6":
             parts.append(self.condition)
-    
+            if self.version != self._PROD6_VERSION:
+                parts.append(self.version)
+
         return "_".join(parts)
     # ------------------------------------------------------------------
     # Available options

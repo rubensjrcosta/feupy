@@ -11,7 +11,9 @@ class FakeIRFManager:
     def __init__(
         self,
         production="prod5",
-        condition="dark",
+        condition=None,
+        *,
+        version=None,
     ):
         self.production = production
         self.condition = condition

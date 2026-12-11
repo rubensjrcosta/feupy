@@ -65,7 +65,7 @@ def test_observation_defaults():
     assert config.offset is None
     assert config.position_angle is None
     assert config.irf_production == "prod5"
-    assert config.irf_condition == "dark"
+    assert config.irf_condition is None
 
     assert tuple(config.required_irfs) == (
         "South",
