@@ -66,7 +66,6 @@ def generate_unique_name(name, reference_id, unique_names):
 class SourceCatalogObjectVTSCat(SourceCatalogObject):
     """One source from the VTSCat catalog."""
 
-    _DATASETS_PATH = get_feupy_data_path() / "catalogs/vtscat/datasets"
     _source_name_key = "source_name"
 
     def __str__(self):
@@ -183,7 +182,7 @@ class SourceCatalogObjectVTSCat(SourceCatalogObject):
     def _get_file_paths(self, reference_id, which="info"):
         """Return dataset files associated with a reference."""
         paths = []
-        directory = make_path(f"{self._DATASETS_PATH}/{reference_id}")
+        directory = get_feupy_data_path() / "catalogs/vtscat/datasets" / reference_id
 
         for filename in os.listdir(directory):
             path = make_path(f"{directory}/{filename}")

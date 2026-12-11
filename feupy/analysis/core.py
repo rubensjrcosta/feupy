@@ -486,6 +486,7 @@ class CTAOAnalysis:
         self.irf_manager = CTAOIRFManager(
             production=self.config.observation.irf_production,
             condition=self.config.observation.irf_condition,
+            version=self.config.observation.irf_version,
         )
 
     # ============================================================
@@ -517,6 +518,7 @@ class CTAOAnalysis:
         self.irf_manager = CTAOIRFManager(
             production=self.config.observation.irf_production,
             condition=self.config.observation.irf_condition,
+            version=self.config.observation.irf_version,
         )
 
     # ============================================================

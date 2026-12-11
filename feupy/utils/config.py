@@ -69,12 +69,14 @@ class ObservationConfig(GammapyBaseConfig):
     """Configuration for CTAO observations."""
 
     obs_cone: SpatialCircleConfig = SpatialCircleConfig()
+
     livetime: QuantityType | None = None
     offset: QuantityType | None = None
     position_angle: AngleType | None = None
 
     irf_production: Literal["prod5", "prod6"] = "prod5"
-    irf_condition: Literal["dark", "halfmoon"] = "dark"
+    irf_version: Literal["v0.1", "v1.0", "v1.1"] | None = None
+    irf_condition: Literal["dark", "halfmoon"] | None = None
 
     required_irfs: IrfType = (
         "South",

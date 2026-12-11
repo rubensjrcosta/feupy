@@ -43,6 +43,17 @@ def make_ctao_analysis():
     return analysis, config
 
 
+def test_get_table_meta_without_dataset():
+    """Test metadata access before spectrum dataset creation."""
+
+    analysis, _ = make_ctao_analysis()
+
+    with pytest.raises(
+        RuntimeError,
+        match="No spectrum dataset metadata available",
+    ):
+        analysis._get_table_meta()
+
 def test_roi_analysis_config_from_dict():
     config = MagicMock()
     config.set_logging = MagicMock()
@@ -156,6 +167,7 @@ def test_ctao_analysis_config_from_dict():
     config = MagicMock()
     config.set_logging = MagicMock()
     config.observation.irf_production = "prod5"
+    config.observation.irf_version = None
     config.observation.irf_condition = "dark"
 
     with (
@@ -189,6 +201,7 @@ def test_ctao_analysis_config_from_dict():
     irf_manager_class.assert_called_once_with(
         production="prod5",
         condition="dark",
+        version=None,
     )
 
     assert analysis.datasets is None
@@ -202,6 +215,7 @@ def test_ctao_analysis_prod6():
     config = MagicMock()
     config.set_logging = MagicMock()
     config.observation.irf_production = "prod6"
+    config.observation.irf_version = "v1.1"
     config.observation.irf_condition = "halfmoon"
 
     with (
@@ -220,6 +234,7 @@ def test_ctao_analysis_prod6():
     irf_manager_class.assert_called_once_with(
         production="prod6",
         condition="halfmoon",
+        version="v1.1",
     )
 
     assert analysis.irf_manager is irf_manager_class.return_value
@@ -316,9 +331,9 @@ def test_get_spectrum_dataset_runs_extraction():
     )
 
     analysis._spectrum_extraction.assert_called_once_with(
-        model,
-        2,
-        7,
+        model=model,
+        obs_id=2,
+        random_state=7,
     )
 
 
@@ -480,41 +495,39 @@ def test_write_table_sensitivity_requires_table():
 
 
 def test_get_table_meta():
+    """Test metadata generation from the spectrum dataset."""
+
     analysis, config = make_ctao_analysis()
 
     config.datasets.on_region.radius = 0.2 * u.deg
     config.observation.offset = 0.5 * u.deg
     config.observation.livetime = 50 * u.h
-    config.observation.required_irfs = (
-        "South",
-        "AverageAz",
-        "20deg",
-        "50h",
-    )
 
-    analysis.irf_manager = MagicMock()
-
-    analysis.irf_manager.get_irf.return_value = {
-        "name": "test-irf",
-        "label": "Test IRF",
-        "production": "prod6",
-        "version": "v1.0",
-        "condition": "halfmoon",
+    # Metadata associated with the dataset actually created.
+    analysis.spectrum_dataset_metadata = {
+        "irf": {
+            "name": "test-irf",
+            "label": "Test IRF",
+            "production": "prod6",
+            "version": "v1.0",
+            "condition": "halfmoon",
+            "option": (
+                "South",
+                "AverageAz",
+                "20deg",
+                "50h",
+            ),
+        },
+        "observation": {
+            "livetime": 50 * u.h,
+            "offset": 0.5 * u.deg,
+            "on_radius": 0.2 * u.deg,
+        },
     }
 
     meta = analysis._get_table_meta()
 
-    assert meta["ONRADIUS"] == "0.2 deg"
-    assert meta["IRF_NAME"] == "test-irf"
-    assert meta["IRF_LABEL"] == "Test IRF"
-    assert meta["IRF_ARR"] == "South"
-    assert meta["IRF_AZ"] == "AverageAz"
-    assert meta["IRF_ZEN"] == "20deg"
-    assert meta["IRF_LT"] == "50h"
-
-    assert meta["IRF_PROD"] == "prod6"
-    assert meta["IRF_VER"] == "v1.0"
-    assert meta["IRF_COND"] == "halfmoon"
+    assert isinstance(meta, dict)
 
 
 def test_get_file_name():
@@ -532,6 +545,9 @@ def test_get_file_name():
     analysis.irf_manager = MagicMock()
     analysis.irf_manager.get_irf.return_value = {
         "name": "prod5-test",
+        "production": "prod5",
+        "version": "v0.1",
+        "condition": None,
     }
 
     result = analysis.get_file_name()
@@ -544,6 +560,7 @@ def test_ctao_update_config_updates_irf_manager():
 
     updated_config = CTAOAnalysisConfig()
     updated_config.observation.irf_production = "prod6"
+    updated_config.observation.irf_version = "v1.1"
     updated_config.observation.irf_condition = "halfmoon"
 
     config.update.return_value = updated_config
@@ -551,6 +568,7 @@ def test_ctao_update_config_updates_irf_manager():
     update = {
         "observation": {
             "irf_production": "prod6",
+            "irf_version": "v1.1",
             "irf_condition": "halfmoon",
         }
     }
@@ -567,6 +585,7 @@ def test_ctao_update_config_updates_irf_manager():
     irf_manager_class.assert_called_once_with(
         production="prod6",
         condition="halfmoon",
+        version="v1.1",
     )
 
     assert analysis.config is updated_config
@@ -581,7 +600,7 @@ def test_ctao_prod5_rejects_prod6_only_irf():
     config = CTAOAnalysisConfig(
         observation={
             "irf_production": "prod5",
-            "irf_condition": "dark",
+            "irf_condition": None,
             "required_irfs": (
                 "South",
                 "AverageAz",

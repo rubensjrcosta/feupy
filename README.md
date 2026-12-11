@@ -148,6 +148,23 @@ print(feupy.__version__)
 Examples demonstrating the main analysis workflows are available in the [`examples`](examples/) directory.
 
 
+### CTAO Prod6 v1.1
+
+Extract the FITS bundle from the [official Prod6 v1.1 release](https://doi.org/10.5281/zenodo.24533190) and unpack the desired `.FITS.tar.gz` archives into `$FEUPY_DATA/irfs/ctao-prod6-zenodo-v1.1/fits/`, retaining their internal directories.
+
+Select the release in your analysis YAML.
+
+```yaml
+observation:
+  irf_production: prod6
+  irf_version: v1.1
+  irf_condition: dark
+  required_irfs: [South, AverageAz, 20deg, 0.5h]
+```
+
+For direct access, use `CTAOIRFManager(production="prod6", version="v1.1")`.
+The default release for `prod6` is v1.0.
+
 ## Scientific scope
 
 FeuPy was developed to support reproducible studies of very-high-energy gamma-ray sources using measurements from current gamma-ray observatories and simulations of future CTAO observations.
