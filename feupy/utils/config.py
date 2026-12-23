@@ -44,9 +44,12 @@ class DatasetsConfig(GammapyBaseConfig):
     background: BackgroundConfig = BackgroundConfig()
     safe_mask: SafeMaskConfig = SafeMaskConfig()
     on_region: SpatialCircleConfig = SpatialCircleConfig()
+
     containment_correction: bool = True
+    custom_containment_correction: bool = True
     containment: float = 0.68
     use_region_center: bool = False
+
     on_off: OnOffConfig = OnOffConfig()
 
 

@@ -819,8 +819,10 @@ class CTAOAnalysis:
         # Optional containment correction
         # --------------------------------------------------------
 
-        if not ds_cfg.containment_correction:
-            containment = ds_cfg.containment
+        if (
+            not ds_cfg.containment_correction
+            and ds_cfg.custom_containment_correction
+        ):
 
             offset = obs_metadata["offset"]
 
